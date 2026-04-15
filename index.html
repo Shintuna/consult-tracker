@@ -290,6 +290,10 @@
     { key: "crackle",   label: "Crackle",     type: "checkbox", width: "70px"  },
     { key: "wheezing",  label: "Wheezing",    type: "checkbox", width: "80px"  },
     { key: "otherLung", label: "그 외",       type: "text",     width: "160px" },
+    { key: "smokingStatus", label: "흡연 여부", type: "smokingStatus", width: "200px", noSort: true },
+    { key: "smokingAmount", label: "하루 흡연량", type: "smokingAmount", width: "180px", noSort: true },
+    { key: "smokingYears", label: "흡연 기간(년)", type: "number", width: "100px", disableIf: r => r.smokingStatus === "none" },
+    { key: "quitYears",    label: "금연 기간(년)", type: "number", width: "100px", disableIf: r => r.smokingStatus === "none" || r.smokingStatus === "current" },
     { key: "createdAt", label: "입력일시",    type: "time",     width: "130px" },
   ];
 
@@ -517,6 +521,92 @@
             }
           };
           td.appendChild(inp);
+        } else if (c.type === "smokingStatus") {
+          td.style.whiteSpace = "nowrap";
+          const opts = [
+            { v: "none",    label: "비흡연자" },
+            { v: "quit",    label: "금연자"   },
+            { v: "current", label: "흡연자"   },
+          ];
+          opts.forEach(o => {
+            const lbl = document.createElement("label");
+            lbl.style.marginRight = "6px";
+            lbl.style.fontSize = "12px";
+            lbl.style.cursor = "pointer";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.style.marginRight = "2px";
+            cb.checked = r.smokingStatus === o.v;
+            cb.onchange = () => {
+              const newVal = cb.checked ? o.v : "";
+              if (newVal === "none") {
+                // 비흡연자 → 다른 흡연 관련 값 초기화
+                updateField(r.id, "smokingAmount", "", true);
+                updateField(r.id, "smokingUnit", "", true);
+                updateField(r.id, "smokingYears", "", true);
+                updateField(r.id, "quitYears", "", true);
+              } else if (newVal === "current") {
+                // 흡연자 → 금연 기간 초기화
+                updateField(r.id, "quitYears", "", true);
+              }
+              updateField(r.id, "smokingStatus", newVal, false);
+            };
+            lbl.appendChild(cb);
+            lbl.appendChild(document.createTextNode(o.label));
+            td.appendChild(lbl);
+          });
+        } else if (c.type === "smokingAmount") {
+          td.style.whiteSpace = "nowrap";
+          const disabled = r.smokingStatus === "none";
+          const inp = document.createElement("input");
+          inp.type = "number";
+          inp.min = "0";
+          inp.step = "1";
+          inp.value = r.smokingAmount || "";
+          inp.style.width = "60px";
+          inp.style.border = "1px solid #ddd";
+          inp.style.padding = "3px 4px";
+          inp.style.fontSize = "13px";
+          inp.disabled = disabled;
+          if (disabled) { inp.style.background = "#f3f4f6"; inp.style.color = "#999"; }
+          inp.oninput = () => updateField(r.id, "smokingAmount", inp.value, true);
+          td.appendChild(inp);
+
+          const units = [ { v: "pack", label: "갑" }, { v: "stick", label: "개비" } ];
+          units.forEach(u => {
+            const lbl = document.createElement("label");
+            lbl.style.marginLeft = "6px";
+            lbl.style.fontSize = "12px";
+            lbl.style.cursor = disabled ? "not-allowed" : "pointer";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.style.marginRight = "2px";
+            cb.checked = r.smokingUnit === u.v;
+            cb.disabled = disabled;
+            cb.onchange = () => {
+              const newVal = cb.checked ? u.v : "";
+              updateField(r.id, "smokingUnit", newVal, false);
+            };
+            lbl.appendChild(cb);
+            lbl.appendChild(document.createTextNode(u.label));
+            td.appendChild(lbl);
+          });
+        } else if (c.type === "number") {
+          const inp = document.createElement("input");
+          inp.type = "number";
+          inp.min = "0";
+          inp.step = "1";
+          inp.value = (r[c.key] === undefined || r[c.key] === null) ? "" : r[c.key];
+          inp.dataset.id = r.id;
+          inp.dataset.key = c.key;
+          const disabled = typeof c.disableIf === "function" && c.disableIf(r);
+          inp.disabled = disabled;
+          if (disabled) {
+            inp.style.background = "#f3f4f6";
+            inp.style.color = "#999";
+          }
+          inp.oninput = () => updateField(r.id, c.key, inp.value, true);
+          td.appendChild(inp);
         } else {
           const inp = document.createElement("input");
           inp.type = "text";
@@ -595,6 +685,16 @@
           const td = document.createElement("td");
           if (c.type === "checkbox") { td.className = "center"; td.textContent = r[c.key] ? "✓" : ""; }
           else if (c.type === "time") { td.className = "time"; td.textContent = formatTime(r[c.key]); }
+          else if (c.type === "smokingStatus") {
+            const map = { none: "비흡연자", quit: "금연자", current: "흡연자" };
+            td.textContent = map[r.smokingStatus] || "";
+          }
+          else if (c.type === "smokingAmount") {
+            const unitMap = { pack: "갑", stick: "개비" };
+            const amt = r.smokingAmount || "";
+            const unit = unitMap[r.smokingUnit] || "";
+            td.textContent = amt ? `${amt} ${unit}` : "";
+          }
           else td.textContent = r[c.key] || "";
           tr.appendChild(td);
         });
