@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>협진 환자 관리</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+    margin: 0;
+    padding: 12px;
+    background: #f4f6f8;
+    color: #222;
+  }
+  h1 { font-size: 18px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px;}
+  .status {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-weight: 400;
+  }
+  .status.online  { background: #dcfce7; color: #166534; }
+  .status.offline { background: #fee2e2; color: #991b1b; }
+  .status.connecting { background: #fef3c7; color: #92400e; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  button {
+    padding: 8px 12px;
+    font-size: 14px;
+    border: 1px solid #ccc;
+    background: #fff;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+  button.success { background: #059669; color: #fff; border-color: #059669; }
+  button.danger  { background: #fff; color: #b91c1c; border-color: #fca5a5; }
+  .table-wrap { overflow-x: auto; background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  table { border-collapse: collapse; width: 100%; min-width: 1250px; font-size: 13px; }
+  th, td { border-bottom: 1px solid #e5e7eb; padding: 6px 8px; text-align: left; vertical-align: middle; }
+  th {
+    background: #f9fafb;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    position: sticky;
+    top: 0;
+  }
+  th:hover { background: #eef2ff; }
+  th .arrow { color: #2563eb; margin-left: 2px; font-size: 11px; }
+  tr.seen { background: #f0fdf4; }
+  tr.urgent { background: #fef2f2; }
+  tr.urgent.seen { background: #fefce8; }
+  tr.completed { background: #e0e7ff; }
+  input[type="text"] {
+    width: 100%;
+    border: 1px solid transparent;
+    padding: 4px 6px;
+    border-radius: 4px;
+    font-size: 13px;
+    background: transparent;
+  }
+  input[type="text"]:focus { border-color: #2563eb; background: #fff; outline: none; }
+  input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
+  td.center { text-align: center; }
+  td.time { white-space: nowrap; color: #555; font-size: 12px; }
+  .empty { padding: 24px; text-align: center; color: #777; }
+
+  .modal-bg {
+    display: none;
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.45);
+    z-index: 50;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 30px 10px;
+    overflow-y: auto;
+  }
+  .modal-bg.open { display: flex; }
+  .modal { background: #fff; width: 100%; max-width: 1200px; border-radius: 10px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+  .modal h2 { margin: 0 0 10px; font-size: 17px; }
+  .modal .close-x { float: right; border: none; background: transparent; font-size: 20px; cursor: pointer; color: #555; }
+  .date-group { margin-bottom: 14px; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; }
+  .date-header { background: #f3f4f6; padding: 8px 12px; font-weight: 600; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+  .date-header .count { font-weight: 400; color: #666; font-size: 12px; }
+  .date-body { display: none; padding: 4px; overflow-x: auto; }
+  .date-body.open { display: block; }
+  .date-body table { min-width: 1100px; }
+
+  @media (max-width: 600px) {
+    body { padding: 6px; }
+    h1 { font-size: 16px; }
+    button { font-size: 13px; padding: 6px 10px; }
+  }
+</style>
+</head>
+<body>
+
+<h1>
+  협진 환자 관리
+  <span id="status" class="status connecting">연결 중…</span>
+</h1>
+
+<div class="toolbar">
+  <button class="primary" onclick="addRow()">+ 새 환자 추가</button>
+  <button class="success" onclick="archiveCompleted()">회신 저장 완료</button>
+  <button onclick="openArchive()">완료 보관함</button>
+  <button class="danger" onclick="deleteSelected()">선택 삭제</button>
+  <button onclick="exportJSON()">내보내기 (백업)</button>
+  <button id="migrateBtn" onclick="migrateLocal()" style="display:none;">📤 로컬 데이터를 클라우드로 업로드</button>
+</div>
+
+<div class="table-wrap">
+  <table id="tbl">
+    <thead><tr id="head"></tr></thead>
+    <tbody id="body"></tbody>
+  </table>
+  <div id="empty" class="empty" style="display:none;">아직 등록된 환자가 없습니다. 왼쪽 위 [+ 새 환자 추가] 버튼을 눌러주세요.</div>
+</div>
+
+<div class="modal-bg" id="archiveModal" onclick="if(event.target===this) closeArchive()">
+  <div class="modal">
+    <button class="close-x" onclick="closeArchive()">✕</button>
+    <h2>완료 보관함</h2>
+    <div id="archiveContent"></div>
+  </div>
+</div>
+
+<script type="module">
+  // ========= Firebase =========
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import {
+    initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+    collection, doc, setDoc, deleteDoc, onSnapshot, getDocs
+  } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyBW3zwS-FRaYIqvPzNbNUGkT7p5UyCtZ6M",
+    authDomain: "consult-tracker-1ceb6.firebaseapp.com",
+    projectId: "consult-tracker-1ceb6",
+    storageBucket: "consult-tracker-1ceb6.firebasestorage.app",
+    messagingSenderId: "134226794657",
+    appId: "1:134226794657:web:0728b58e30063b2b67b8e0"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  let db;
+  try {
+    db = initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+    });
+  } catch(e) {
+    // file:// 환경 등에서 IndexedDB 실패 시 메모리 캐시로 폴백
+    const { getFirestore } = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js");
+    db = getFirestore(app);
+  }
+
+  const PATIENTS = collection(db, "patients");
+  const ARCHIVE  = collection(db, "archive");
+
+  // ========= 상태 =========
+  const COLS = [
+    { key: "selected",  label: "삭제",        type: "selectCb", width: "50px",  noSort: true, local: true },
+    { key: "completed", label: "완료",        type: "checkbox", width: "50px"  },
+    { key: "name",      label: "환자명",      type: "name",     width: "90px"  },
+    { key: "ward",      label: "병동",        type: "text",     width: "70px"  },
+    { key: "urgent",    label: "응급",        type: "checkbox", width: "50px"  },
+    { key: "absent",    label: "환자 부재",   type: "checkbox", width: "70px"  },
+    { key: "preop",     label: "pre-op",      type: "checkbox", width: "60px"  },
+    { key: "seen",      label: "문진",        type: "checkbox", width: "50px"  },
+    { key: "cough",     label: "기침",        type: "checkbox", width: "50px"  },
+    { key: "sputum",    label: "가래",        type: "checkbox", width: "50px"  },
+    { key: "rhinorrhea",label: "콧물",        type: "checkbox", width: "50px"  },
+    { key: "dyspnea",   label: "호흡곤란",    type: "checkbox", width: "70px"  },
+    { key: "otherSx",   label: "그 외 증상",  type: "text",     width: "160px" },
+    { key: "crackle",   label: "Crackle",     type: "checkbox", width: "70px"  },
+    { key: "wheezing",  label: "Wheezing",    type: "checkbox", width: "80px"  },
+    { key: "otherLung", label: "그 외",       type: "text",     width: "160px" },
+    { key: "createdAt", label: "입력일시",    type: "time",     width: "130px" },
+  ];
+
+  let rows = [];
+  let archive = {};
+  let selectedIds = new Set();   // 로컬 UI 상태
+  let sortKey = "createdAt";
+  let sortAsc = false;
+  let firstSnapshot = true;
+
+  // 텍스트 입력 디바운스 (500ms)
+  const textTimers = {};
+
+  // ========= 환자명 마스킹 =========
+  function maskName(s) {
+    s = (s || "").trim();
+    if (!s || s.includes("*")) return s;
+    const arr = [...s];
+    if (arr.length <= 1) return s;
+    if (arr.length === 2) return arr[0] + "*";
+    return arr[0] + "*" + arr[arr.length - 1];
+  }
+
+  // ========= 연결 상태 =========
+  function setStatus(kind, text) {
+    const el = document.getElementById("status");
+    el.className = "status " + kind;
+    el.textContent = text;
+  }
+  window.addEventListener("online",  () => setStatus("online",  "🟢 온라인 (실시간 동기화)"));
+  window.addEventListener("offline", () => setStatus("offline", "🔴 오프라인 (로컬 저장)"));
+
+  // ========= Firestore 구독 =========
+  onSnapshot(PATIENTS, snap => {
+    rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (firstSnapshot) {
+      firstSnapshot = false;
+      setStatus(navigator.onLine ? "online" : "offline",
+                navigator.onLine ? "🟢 온라인 (실시간 동기화)" : "🔴 오프라인 (로컬 저장)");
+      checkLocalMigration();
+    }
+    render();
+  }, err => {
+    console.error("patients snapshot error:", err);
+    setStatus("offline", "🔴 연결 오류 — 콘솔 확인");
+  });
+
+  onSnapshot(ARCHIVE, snap => {
+    archive = {};
+    snap.docs.forEach(d => {
+      const r = { id: d.id, ...d.data() };
+      const date = r.archivedDate || "날짜 없음";
+      if (!archive[date]) archive[date] = [];
+      archive[date].push(r);
+    });
+    if (document.getElementById("archiveModal").classList.contains("open")) renderArchive();
+  });
+
+  // ========= 쓰기 =========
+  async function addRow() {
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const r = { createdAt: new Date().toISOString() };
+    COLS.forEach(c => {
+      if (c.local || c.key === "createdAt") return;
+      r[c.key] = c.type === "checkbox" ? false : "";
+    });
+    await setDoc(doc(db, "patients", id), r);
+    setTimeout(() => {
+      const el = document.querySelector(`input[data-id="${id}"][data-key="name"]`);
+      if (el) el.focus();
+    }, 200);
+  }
+  window.addRow = addRow;
+
+  async function writeField(id, key, value) {
+    await setDoc(doc(db, "patients", id), { [key]: value }, { merge: true });
+  }
+
+  function updateField(id, key, value, isText) {
+    // 로컬 UI 즉시 반영
+    const r = rows.find(x => x.id === id);
+    if (r) r[key] = value;
+    if (isText) {
+      const k = id + "|" + key;
+      clearTimeout(textTimers[k]);
+      textTimers[k] = setTimeout(() => writeField(id, key, value), 500);
+    } else {
+      writeField(id, key, value);
+      if (key === "urgent" || key === "seen" || key === "completed") render();
+    }
+  }
+
+  async function deleteSelected() {
+    if (selectedIds.size === 0) { alert("삭제 체크된 환자가 없습니다."); return; }
+    if (!confirm(`선택된 ${selectedIds.size}명을 삭제하시겠습니까?`)) return;
+    const ids = [...selectedIds];
+    selectedIds.clear();
+    await Promise.all(ids.map(id => deleteDoc(doc(db, "patients", id))));
+  }
+  window.deleteSelected = deleteSelected;
+
+  function todayKey() {
+    const d = new Date();
+    const pad = n => n.toString().padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  }
+
+  async function archiveCompleted() {
+    const done = rows.filter(r => r.completed);
+    if (done.length === 0) { alert("'완료' 체크된 환자가 없습니다."); return; }
+    if (!confirm(`'완료' 체크된 ${done.length}명을 보관함으로 이동하시겠습니까?`)) return;
+    const dateKey = todayKey();
+    for (const r of done) {
+      const { id, ...data } = r;
+      await setDoc(doc(db, "archive", id), {
+        ...data,
+        archivedDate: dateKey,
+        archivedAt: new Date().toISOString()
+      });
+      await deleteDoc(doc(db, "patients", id));
+    }
+    alert(`${done.length}명이 ${dateKey} 날짜로 보관되었습니다.`);
+  }
+  window.archiveCompleted = archiveCompleted;
+
+  async function restoreFromArchive(id) {
+    if (!confirm("이 환자를 활성 목록으로 되돌리시겠습니까?")) return;
+    const all = Object.values(archive).flat();
+    const r = all.find(x => x.id === id);
+    if (!r) return;
+    const { archivedDate, archivedAt, ...data } = r;
+    data.completed = false;
+    await setDoc(doc(db, "patients", id), data);
+    await deleteDoc(doc(db, "archive", id));
+  }
+  window.restoreFromArchive = restoreFromArchive;
+
+  async function deleteArchiveDate(date) {
+    if (!confirm(`${date}의 보관 기록을 모두 삭제하시겠습니까?`)) return;
+    const list = archive[date] || [];
+    await Promise.all(list.map(r => deleteDoc(doc(db, "archive", r.id))));
+  }
+  window.deleteArchiveDate = deleteArchiveDate;
+
+  // ========= 정렬 =========
+  function setSort(key) {
+    const col = COLS.find(c => c.key === key);
+    if (col && col.noSort) return;
+    if (sortKey === key) sortAsc = !sortAsc;
+    else { sortKey = key; sortAsc = true; }
+    render();
+  }
+  function sortRows(arr) {
+    const col = COLS.find(c => c.key === sortKey);
+    if (!col) return arr;
+    return [...arr].sort((a, b) => {
+      let va = a[sortKey], vb = b[sortKey];
+      if (col.type === "checkbox") { va = va ? 1 : 0; vb = vb ? 1 : 0; }
+      else if (col.type === "time") { va = va || ""; vb = vb || ""; }
+      else { va = (va || "").toString(); vb = (vb || "").toString(); }
+      if (col.type === "text" || col.type === "name") return sortAsc ? va.localeCompare(vb, "ko") : vb.localeCompare(va, "ko");
+      if (va < vb) return sortAsc ? -1 : 1;
+      if (va > vb) return sortAsc ? 1 : -1;
+      return 0;
+    });
+  }
+
+  // ========= 렌더링 =========
+  function render() {
+    const head = document.getElementById("head");
+    head.innerHTML = "";
+    COLS.forEach(c => {
+      const th = document.createElement("th");
+      th.style.width = c.width;
+      th.textContent = c.label;
+      if (sortKey === c.key) {
+        const a = document.createElement("span");
+        a.className = "arrow";
+        a.textContent = sortAsc ? "▲" : "▼";
+        th.appendChild(a);
+      }
+      if (!c.noSort) th.onclick = () => setSort(c.key);
+      else th.style.cursor = "default";
+      head.appendChild(th);
+    });
+
+    const body = document.getElementById("body");
+    body.innerHTML = "";
+    const sorted = sortRows(rows);
+    document.getElementById("empty").style.display = sorted.length === 0 ? "block" : "none";
+
+    sorted.forEach(r => {
+      const tr = document.createElement("tr");
+      if (r.seen) tr.classList.add("seen");
+      if (r.urgent) tr.classList.add("urgent");
+      if (r.completed) tr.classList.add("completed");
+
+      COLS.forEach(c => {
+        const td = document.createElement("td");
+        if (c.type === "selectCb") {
+          td.className = "center";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = selectedIds.has(r.id);
+          cb.onchange = () => {
+            if (cb.checked) selectedIds.add(r.id);
+            else selectedIds.delete(r.id);
+          };
+          td.appendChild(cb);
+        } else if (c.type === "checkbox") {
+          td.className = "center";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = !!r[c.key];
+          cb.onchange = () => updateField(r.id, c.key, cb.checked, false);
+          td.appendChild(cb);
+        } else if (c.type === "time") {
+          td.className = "time";
+          td.textContent = formatTime(r[c.key]);
+        } else if (c.type === "name") {
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.value = r[c.key] || "";
+          inp.dataset.id = r.id;
+          inp.dataset.key = c.key;
+          inp.oninput = () => updateField(r.id, c.key, inp.value, true);
+          inp.onblur = () => {
+            const masked = maskName(inp.value);
+            if (masked !== inp.value) {
+              inp.value = masked;
+              updateField(r.id, c.key, masked, true);
+            }
+          };
+          td.appendChild(inp);
+        } else {
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.value = r[c.key] || "";
+          inp.dataset.id = r.id;
+          inp.dataset.key = c.key;
+          inp.oninput = () => updateField(r.id, c.key, inp.value, true);
+          td.appendChild(inp);
+        }
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+  }
+
+  function formatTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    const pad = n => n.toString().padStart(2, "0");
+    return `${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  // ========= 보관함 =========
+  function openArchive() {
+    renderArchive();
+    document.getElementById("archiveModal").classList.add("open");
+  }
+  function closeArchive() {
+    document.getElementById("archiveModal").classList.remove("open");
+  }
+  window.openArchive = openArchive;
+  window.closeArchive = closeArchive;
+
+  function renderArchive() {
+    const container = document.getElementById("archiveContent");
+    container.innerHTML = "";
+    const dates = Object.keys(archive).sort().reverse();
+    if (dates.length === 0) {
+      container.innerHTML = '<div class="empty">보관된 환자가 없습니다.</div>';
+      return;
+    }
+
+    const exportBtn = document.createElement("button");
+    exportBtn.textContent = "보관함 전체 내보내기";
+    exportBtn.onclick = exportArchive;
+    exportBtn.style.marginBottom = "10px";
+    container.appendChild(exportBtn);
+
+    const viewCols = COLS.filter(c => !c.local && c.key !== "completed");
+
+    dates.forEach(date => {
+      const grp = document.createElement("div");
+      grp.className = "date-group";
+
+      const header = document.createElement("div");
+      header.className = "date-header";
+      header.innerHTML = `<span>📅 ${date}</span><span class="count">${archive[date].length}명 (클릭하여 열기/접기)</span>`;
+
+      const bodyDiv = document.createElement("div");
+      bodyDiv.className = "date-body";
+      header.onclick = () => bodyDiv.classList.toggle("open");
+
+      const table = document.createElement("table");
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      viewCols.forEach(c => {
+        const th = document.createElement("th");
+        th.textContent = c.label;
+        th.style.cursor = "default";
+        htr.appendChild(th);
+      });
+      const thR = document.createElement("th"); thR.style.cursor = "default"; htr.appendChild(thR);
+      thead.appendChild(htr); table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      archive[date].forEach(r => {
+        const tr = document.createElement("tr");
+        viewCols.forEach(c => {
+          const td = document.createElement("td");
+          if (c.type === "checkbox") { td.className = "center"; td.textContent = r[c.key] ? "✓" : ""; }
+          else if (c.type === "time") { td.className = "time"; td.textContent = formatTime(r[c.key]); }
+          else td.textContent = r[c.key] || "";
+          tr.appendChild(td);
+        });
+        const tdR = document.createElement("td"); tdR.className = "center";
+        const rBtn = document.createElement("button");
+        rBtn.textContent = "복원";
+        rBtn.onclick = () => restoreFromArchive(r.id);
+        tdR.appendChild(rBtn); tr.appendChild(tdR);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      bodyDiv.appendChild(table);
+
+      const delBtn = document.createElement("button");
+      delBtn.textContent = `${date} 전체 삭제`;
+      delBtn.className = "danger";
+      delBtn.style.margin = "8px";
+      delBtn.onclick = () => deleteArchiveDate(date);
+      bodyDiv.appendChild(delBtn);
+
+      grp.appendChild(header); grp.appendChild(bodyDiv);
+      container.appendChild(grp);
+    });
+  }
+
+  function exportArchive() {
+    const blob = new Blob([JSON.stringify(archive, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0,16);
+    a.href = url; a.download = `consult-archive-${ts}.json`; a.click();
+    URL.revokeObjectURL(url);
+  }
+  window.exportArchive = exportArchive;
+
+  function exportJSON() {
+    const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0,16);
+    a.href = url; a.download = `consult-${ts}.json`; a.click();
+    URL.revokeObjectURL(url);
+  }
+  window.exportJSON = exportJSON;
+
+  // ========= 기존 localStorage 데이터 이전 =========
+  function checkLocalMigration() {
+    try {
+      const raw = localStorage.getItem("consult-tracker-v2");
+      if (!raw) return;
+      const local = JSON.parse(raw);
+      if (!Array.isArray(local) || local.length === 0) return;
+      // 클라우드가 비어있거나, 로컬 데이터가 클라우드보다 많을 때 제안
+      document.getElementById("migrateBtn").style.display = "inline-block";
+      document.getElementById("migrateBtn").textContent =
+        `📤 로컬 데이터 ${local.length}건을 클라우드로 업로드`;
+    } catch(e) {}
+  }
+
+  async function migrateLocal() {
+    try {
+      const raw = localStorage.getItem("consult-tracker-v2");
+      if (!raw) return;
+      const local = JSON.parse(raw);
+      if (!confirm(`로컬에 있는 ${local.length}건을 클라우드로 업로드하시겠습니까?\n(기존 로컬 데이터는 그대로 남아있습니다)`)) return;
+      for (const r of local) {
+        const { id, selected, ...data } = r;
+        const docId = (id && typeof id !== "number") ? String(id) :
+                      Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+        await setDoc(doc(db, "patients", docId), data);
+      }
+      alert(`${local.length}건 업로드 완료`);
+      document.getElementById("migrateBtn").style.display = "none";
+    } catch(e) {
+      alert("업로드 실패: " + e.message);
+    }
+  }
+  window.migrateLocal = migrateLocal;
+
+</script>
+
+</body>
+</html>
