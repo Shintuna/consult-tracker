@@ -290,6 +290,7 @@
     { key: "crackle",   label: "Crackle",     type: "checkbox", width: "70px"  },
     { key: "wheezing",  label: "Wheezing",    type: "checkbox", width: "80px"  },
     { key: "otherLung", label: "그 외",       type: "text",     width: "160px" },
+    { key: "oxygen",    label: "산소",        type: "oxygen",   width: "240px", noSort: true },
     { key: "smokingStatus", label: "흡연 여부", type: "smokingStatus", width: "200px", noSort: true },
     { key: "smokingAmount", label: "하루 흡연량", type: "smokingAmount", width: "180px", noSort: true },
     { key: "smokingYears", label: "흡연 기간(년)", type: "number", width: "100px", disableIf: r => r.smokingStatus === "none" },
@@ -521,6 +522,38 @@
             }
           };
           td.appendChild(inp);
+        } else if (c.type === "oxygen") {
+          td.style.whiteSpace = "nowrap";
+          const opts = [
+            { v: "oxygenNasal", label: "Nasal" },
+            { v: "oxygenOpti",  label: "Opti"  },
+            { v: "oxygenVent",  label: "Vent"  },
+          ];
+          opts.forEach(o => {
+            const lbl = document.createElement("label");
+            lbl.style.marginRight = "6px";
+            lbl.style.fontSize = "12px";
+            lbl.style.cursor = "pointer";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.style.marginRight = "2px";
+            cb.checked = !!r[o.v];
+            cb.onchange = () => updateField(r.id, o.v, cb.checked, false);
+            lbl.appendChild(cb);
+            lbl.appendChild(document.createTextNode(o.label));
+            td.appendChild(lbl);
+          });
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.placeholder = "요구량";
+          inp.value = r.oxygenAmount || "";
+          inp.style.width = "70px";
+          inp.style.border = "1px solid #ddd";
+          inp.style.padding = "3px 4px";
+          inp.style.fontSize = "13px";
+          inp.style.marginLeft = "4px";
+          inp.oninput = () => updateField(r.id, "oxygenAmount", inp.value, true);
+          td.appendChild(inp);
         } else if (c.type === "smokingStatus") {
           td.style.whiteSpace = "nowrap";
           const opts = [
@@ -685,6 +718,15 @@
           const td = document.createElement("td");
           if (c.type === "checkbox") { td.className = "center"; td.textContent = r[c.key] ? "✓" : ""; }
           else if (c.type === "time") { td.className = "time"; td.textContent = formatTime(r[c.key]); }
+          else if (c.type === "oxygen") {
+            const types = [];
+            if (r.oxygenNasal) types.push("Nasal");
+            if (r.oxygenOpti)  types.push("Opti");
+            if (r.oxygenVent)  types.push("Vent");
+            const typeStr = types.join(", ");
+            const amt = r.oxygenAmount || "";
+            td.textContent = (typeStr || amt) ? `${typeStr}${typeStr && amt ? " " : ""}${amt}` : "";
+          }
           else if (c.type === "smokingStatus") {
             const map = { none: "비흡연자", quit: "금연자", current: "흡연자" };
             td.textContent = map[r.smokingStatus] || "";
